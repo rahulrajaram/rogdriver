@@ -37,12 +37,13 @@ sudo usermod -aG plugdev $USER  # add if needed, then re-login
 rogdriver <command> [options]
 
 Commands:
-  static <color>              Static color
-  breathing <color> [speed]   Breathing effect
+  static <color>              Static color (hex: ff0000, or name: red)
+  breathing <color> [speed]   Breathing effect (slow/medium/fast)
   cycle [speed]               Color cycle (rainbow spectrum)
   reactive <color> [speed]    Reactive on keypress
   starry <color> [speed]      Starry night effect
   raindrop <color> [speed]    Rain drop effect
+  gradient [num_leds]         VIBGYOR gradient via direct mode (experimental)
   brightness <0-4>            Brightness level (0=off, 4=max)
   battery                     Query battery status
   identify                    Print device info + protocol variant
