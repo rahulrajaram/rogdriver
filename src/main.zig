@@ -14,9 +14,11 @@ const usage =
     \\Commands:
     \\  static <color>              Static color (hex: ff0000, or name: red)
     \\  breathing <color> [speed]   Breathing effect (slow/medium/fast)
-    \\  cycle [speed]               Color cycle rainbow
-    \\  wave [speed]                Wave effect
+    \\  cycle [speed]               Color cycle (rainbow spectrum)
     \\  reactive <color> [speed]    Reactive on keypress
+    \\  starry <color> [speed]      Starry night effect
+    \\  raindrop <color> [speed]    Rain drop effect
+    \\  gradient [num_leds]         VIBGYOR gradient via direct mode (experimental)
     \\  brightness <0-4>            Brightness level (0=off, 4=max)
     \\  battery                     Query battery status
     \\  identify                    Print device info + protocol variant
@@ -80,11 +82,6 @@ pub fn main() !void {
         return cmdCycle(stdout, stderr, speed);
     }
 
-    if (std.mem.eql(u8, command, "wave") or std.mem.eql(u8, command, "rainbow")) {
-        const speed = parseSpeedArg(&args);
-        return cmdWave(stdout, stderr, speed);
-    }
-
     if (std.mem.eql(u8, command, "reactive")) {
         const color_arg = args.next() orelse {
             try stderr.writeAll("Error: 'reactive' requires a color argument.\n");
@@ -92,6 +89,32 @@ pub fn main() !void {
         };
         const speed = parseSpeedArg(&args);
         return cmdReactive(stdout, stderr, color_arg, speed);
+    }
+
+    if (std.mem.eql(u8, command, "starry")) {
+        const color_arg = args.next() orelse {
+            try stderr.writeAll("Error: 'starry' requires a color argument.\n");
+            return;
+        };
+        const speed = parseSpeedArg(&args);
+        return cmdStarry(stdout, stderr, color_arg, speed);
+    }
+
+    if (std.mem.eql(u8, command, "raindrop")) {
+        const color_arg = args.next() orelse {
+            try stderr.writeAll("Error: 'raindrop' requires a color argument.\n");
+            return;
+        };
+        const speed = parseSpeedArg(&args);
+        return cmdRaindrop(stdout, stderr, color_arg, speed);
+    }
+
+    if (std.mem.eql(u8, command, "gradient")) {
+        const num_leds: u16 = if (args.next()) |n|
+            std.fmt.parseInt(u16, n, 10) catch 229
+        else
+            229;
+        return cmdGradient(stdout, stderr, num_leds);
     }
 
     if (std.mem.eql(u8, command, "brightness")) {
@@ -104,6 +127,10 @@ pub fn main() !void {
 
     if (std.mem.eql(u8, command, "raw")) {
         return cmdRaw(stdout, stderr, &args);
+    }
+
+    if (std.mem.eql(u8, command, "rawfeat")) {
+        return cmdRawFeature(stdout, stderr, &args);
     }
 
     try stderr.print("Unknown command: {s}\n", .{command});
@@ -207,17 +234,53 @@ fn cmdCycle(stdout: anytype, stderr: anytype, speed: protocol.Speed) void {
     stdout.print("Set color cycle: speed={s}\n", .{@tagName(speed)}) catch {};
 }
 
-fn cmdWave(stdout: anytype, stderr: anytype, speed: protocol.Speed) void {
+fn cmdStarry(stdout: anytype, stderr: anytype, color_arg: []const u8, speed: protocol.Speed) void {
+    const c = color.parseColor(color_arg) catch {
+        stderr.print("Invalid color: '{s}'\n", .{color_arg}) catch {};
+        return;
+    };
+
     var dev = openTargetDevice(stderr) orelse return;
     defer dev.close();
 
     const ctrl = rgb.Controller.init(&dev);
-    ctrl.setWave(speed) catch |err| {
+    ctrl.setStarryNight(c, speed) catch |err| {
         printControllerError(stderr, err);
         return;
     };
 
-    stdout.print("Set wave: speed={s}\n", .{@tagName(speed)}) catch {};
+    stdout.print("Set starry night: #{x:0>2}{x:0>2}{x:0>2} speed={s}\n", .{ c.r, c.g, c.b, @tagName(speed) }) catch {};
+}
+
+fn cmdRaindrop(stdout: anytype, stderr: anytype, color_arg: []const u8, speed: protocol.Speed) void {
+    const c = color.parseColor(color_arg) catch {
+        stderr.print("Invalid color: '{s}'\n", .{color_arg}) catch {};
+        return;
+    };
+
+    var dev = openTargetDevice(stderr) orelse return;
+    defer dev.close();
+
+    const ctrl = rgb.Controller.init(&dev);
+    ctrl.setRainDrop(c, speed) catch |err| {
+        printControllerError(stderr, err);
+        return;
+    };
+
+    stdout.print("Set rain drop: #{x:0>2}{x:0>2}{x:0>2} speed={s}\n", .{ c.r, c.g, c.b, @tagName(speed) }) catch {};
+}
+
+fn cmdGradient(stdout: anytype, stderr: anytype, num_leds: u16) void {
+    var dev = openTargetDevice(stderr) orelse return;
+    defer dev.close();
+
+    const ctrl = rgb.Controller.init(&dev);
+    stdout.print("Attempting VIBGYOR gradient on {d} LEDs (direct mode)...\n", .{num_leds}) catch {};
+    ctrl.setRainbowDirect(num_leds, stdout) catch |err| {
+        printControllerError(stderr, err);
+        return;
+    };
+    stdout.writeAll("Done. If no color change, direct mode may not render on this firmware.\n") catch {};
 }
 
 fn cmdReactive(stdout: anytype, stderr: anytype, color_arg: []const u8, speed: protocol.Speed) void {
@@ -301,6 +364,56 @@ fn cmdRaw(stdout: anytype, stderr: anytype, args: *std.process.ArgIterator) void
         stderr.writeAll("Write failed.\n") catch {};
         return;
     };
+
+    // Try to read response
+    var response: [64]u8 = undefined;
+    const n = dev.read(&response, 2000) catch {
+        stdout.writeAll("No response (timeout).\n") catch {};
+        return;
+    };
+
+    stdout.print("Response ({d} bytes): ", .{n}) catch {};
+    for (response[0..n]) |b| {
+        stdout.print("{x:0>2} ", .{b}) catch {};
+    }
+    stdout.writeAll("\n") catch {};
+}
+
+fn cmdRawFeature(stdout: anytype, stderr: anytype, args: *std.process.ArgIterator) void {
+    var hex_args: [64][]const u8 = undefined;
+    var count: usize = 0;
+    while (args.next()) |arg| {
+        if (count >= 64) break;
+        hex_args[count] = arg;
+        count += 1;
+    }
+
+    if (count == 0) {
+        stderr.writeAll("Error: 'rawfeat' requires hex bytes.\n") catch {};
+        return;
+    }
+
+    const pkt = protocol.buildRawPacket(hex_args[0..count]) orelse {
+        stderr.writeAll("Error: invalid hex bytes.\n") catch {};
+        return;
+    };
+
+    const send_len = protocol.rawPacketLen(hex_args[0..count]);
+
+    var dev = openTargetDevice(stderr) orelse return;
+    defer dev.close();
+
+    stdout.print("Sending feature report ({d} bytes): ", .{send_len}) catch {};
+    for (pkt[0..send_len]) |b| {
+        stdout.print("{x:0>2} ", .{b}) catch {};
+    }
+    stdout.writeAll("\n") catch {};
+
+    dev.sendFeatureReport(&pkt) catch {
+        stderr.writeAll("Feature report send failed (ioctl error).\n") catch {};
+        return;
+    };
+    stdout.writeAll("Feature report sent OK.\n") catch {};
 
     // Try to read response
     var response: [64]u8 = undefined;

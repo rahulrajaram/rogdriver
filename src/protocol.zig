@@ -15,25 +15,22 @@ pub const ProtocolVariant = enum {
     unknown,
 };
 
-/// RGB lighting mode (per OpenRGB AURA_KEYBOARD_MODE_*).
+/// RGB lighting mode. Confirmed supported on PID 0x1B04 firmware.
+/// Modes 0x04 (wave), 0x05 (ripple), 0x07 (quicksand) return NACK.
 pub const Mode = enum(u8) {
     static = 0x00,
     breathing = 0x01,
     color_cycle = 0x02,
     reactive = 0x03,
-    wave = 0x04,
-    ripple = 0x05,
     starry_night = 0x06,
-    quicksand = 0x07,
-    current = 0x08,
     rain_drop = 0x09,
     direct = 0x0F,
 };
 
-/// Effect speed (0 = slowest for static modes, higher = faster for animations).
+/// Effect speed. Higher value = slower on this firmware (confirmed via testing).
 pub const Speed = enum(u8) {
-    slow = 0x03,
-    medium = 0x02,
+    slow = 0xFF,
+    medium = 0x80,
     fast = 0x01,
 
     pub fn fromString(s: []const u8) ?Speed {
@@ -98,7 +95,8 @@ pub const tuf = struct {
     }
 
     /// Build a set-mode packet for per-LED keyboards.
-    pub fn setMode(mode: Mode, c: RGB, speed: Speed, brightness: Brightness) [PACKET_LEN]u8 {
+    /// color_mode: 0=specific color, 1=random/rainbow
+    pub fn setMode(mode: Mode, c: RGB, speed: Speed, brightness: Brightness, color_mode: u8) [PACKET_LEN]u8 {
         var pkt: [PACKET_LEN]u8 = @splat(0);
         pkt[0] = 0x51; // command prefix
         pkt[1] = 0x2C; // sub-command: set mode
@@ -106,7 +104,7 @@ pub const tuf = struct {
         pkt[3] = 0x00; // fixed zero
         pkt[4] = @intFromEnum(speed); // speed
         pkt[5] = @intFromEnum(brightness); // brightness (0-100)
-        pkt[6] = 0x00; // color mode: specific
+        pkt[6] = color_mode; // 0=specific, 1=random/rainbow
         pkt[7] = 0x00; // direction
         pkt[8] = 0x02; // per-LED keyboard flag
         pkt[9] = c.r;
@@ -131,7 +129,7 @@ pub const tuf = struct {
         var pkt: [PACKET_LEN]u8 = @splat(0);
         pkt[0] = 0x51;
         pkt[1] = 0x2C;
-        pkt[2] = @intFromEnum(Mode.current); // mode 0x08 = "current"
+        pkt[2] = 0x08; // "current" mode — keeps active effect, changes brightness
         pkt[3] = 0x00;
         pkt[4] = 0x00;
         pkt[5] = @intFromEnum(level);
